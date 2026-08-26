@@ -25,17 +25,21 @@ Route::post('/subscribers/{subscriber}/toggle-active', [WebSubscriberController:
 // الغاطس: مكان إضافة قراءات الغاطس (عام، مستقل عن أي فاتورة معينة)
 Route::get('/ghattas', [WebGhattasOperationController::class, 'index'])->name('ghattas.index');
 Route::post('/ghattas', [WebGhattasOperationController::class, 'store'])->name('ghattas.store');
+Route::get('/ghattas/bulk', [WebGhattasOperationController::class, 'bulkForm'])->name('ghattas.bulk');
+Route::post('/ghattas/bulk', [WebGhattasOperationController::class, 'bulkStore'])->name('ghattas.bulk-store');
 
 // الفواتير: يجب تسجيل /billing-periods/create قبل /billing-periods/{period}
 // حتى لا يفسّر Laravel كلمة "create" على أنها رقم فترة
 Route::get('/billing-periods/create', [WebBillingPeriodController::class, 'create'])->name('billing-periods.create');
 Route::post('/billing-periods', [WebBillingPeriodController::class, 'store'])->name('billing-periods.store');
 Route::get('/billing-periods/{period}', [WebBillingPeriodController::class, 'show'])->name('billing-periods.show');
+Route::get('/billing-periods/{period}/share', [WebBillingPeriodController::class, 'share'])->name('billing-periods.share');
 Route::post('/billing-periods/{period}/home-readings', [WebBillingPeriodController::class, 'storeHomeReading'])->name('billing-periods.home-readings.store');
 Route::post('/billing-periods/{period}/link-ghattas', [WebBillingPeriodController::class, 'linkGhattas'])->name('billing-periods.link-ghattas');
 Route::post('/billing-periods/{period}/settings', [WebBillingPeriodController::class, 'updateSettings'])->name('billing-periods.settings');
 Route::post('/billing-periods/{period}/run-calculate', [WebBillingPeriodController::class, 'runCalculate'])->name('billing-periods.run-calculate');
 Route::post('/billing-periods/{period}/record-payment', [WebBillingPeriodController::class, 'recordPayment'])->name('billing-periods.record-payment');
+Route::delete('/billing-periods/{period}', [WebBillingPeriodController::class, 'destroy'])->name('billing-periods.destroy');
 
 /*
 |--------------------------------------------------------------------------

@@ -23,6 +23,12 @@
         <p>سعر الكيلوواط: {{ number_format($period->price_per_kwh, 4) }} | إجمالي استهلاك الرئيسية: {{ number_format($mainConsumption, 3) }} ك.و</p>
     </div>
     <a href="{{ route('dashboard') }}" class="btn btn-ghost">← كل الفواتير</a>
+    <form method="POST" action="{{ route('billing-periods.destroy', $period) }}"
+          onsubmit="return confirm('متأكد إنك بدك تحذف هذه الفاتورة نهائياً؟\n\nرح تنحذف: كل القراءات المنزلية، النتائج المحسوبة، الدفعات المسجَّلة، نسب التوزيع، وكل عمليات الغاطس المرتبطة بها (حذف فعلي، مش فك ربط).\n\n⚠️ هذا ممكن يكسر تسلسل قراءات الغاطس لو فيه عمليات بفواتير تانية مبنية على قراءات هذه الفاتورة.\n\nهذا الإجراء لا يمكن التراجع عنه.');">
+        @csrf
+        @method('DELETE')
+        <button type="submit" class="btn btn-ghost" style="color:var(--danger); border-color:#f0cac5;">🗑 حذف الفاتورة</button>
+    </form>
 </div>
 
 {{-- ================= ملخص الفاقد اللحظي (معاينة) ================= --}}
@@ -199,17 +205,62 @@
 
 {{-- ================= 5) النتيجة النهائية + الدفعات ================= --}}
 @if ($period->summaries->isNotEmpty())
-<div class="card" style="padding:0;">
-    <div style="padding:22px 22px 0;">
-        <h2 style="margin:0;">النتيجة النهائية لكل مشترك</h2>
-        <p style="color:var(--text-muted); font-size:13px; margin:6px 0 0;">
-            كل عمود "شامل الفاقد" = الاستهلاك الأصلي + نصيب هذا المشترك من فرق العداد (الفاقد) المخصص له.
+@php
+    // تحقق تلقائي: هل مجموع كل مبالغ المشتركين يساوي (استهلاك الرئيسية × السعر)؟
+    $expectedTotalAmount = $mainConsumption * $period->price_per_kwh;
+    $actualTotalAmount = $period->summaries->sum('total_cost');
+    $amountDiff = round($actualTotalAmount - $expectedTotalAmount, 3);
+    $isBalanced = abs($amountDiff) <= 0.01;
+@endphp
+
+<div class="card" style="{{ $isBalanced ? 'background: var(--success-bg); border-color:#c9e9d7;' : 'background: var(--danger-bg); border-color:#f0cac5;' }}">
+    <h2 style="margin:0 0 8px;">
+        {{ $isBalanced ? '✅ التحقق: الحساب مضبوط' : '⚠️ تنبيه: فيه فرق بالحساب' }}
+    </h2>
+    <div class="stat-row">
+        <div class="stat" style="background:#fff;">
+            <div class="stat-label">قيمة الفاتورة المتوقعة</div>
+            <div class="stat-value">{{ number_format($expectedTotalAmount, 3) }}</div>
+            <div style="font-size:11px; color:var(--text-muted);">
+                {{ number_format($mainConsumption, 3) }} ك.و × {{ number_format($period->price_per_kwh, 4) }}
+            </div>
+        </div>
+        <div class="stat" style="background:#fff;">
+            <div class="stat-label">مجموع مبالغ المشتركين فعلياً</div>
+            <div class="stat-value">{{ number_format($actualTotalAmount, 3) }}</div>
+        </div>
+        <div class="stat" style="background:#fff;">
+            <div class="stat-label">{{ $isBalanced ? 'الفرق' : 'العجز/الزيادة' }}</div>
+            <div class="stat-value" style="color:{{ $isBalanced ? 'var(--success)' : 'var(--danger)' }};">
+                {{ number_format($amountDiff, 3) }}
+            </div>
+        </div>
+    </div>
+    @unless ($isBalanced)
+        <p style="font-size:13px; color:var(--danger); margin:10px 0 0;">
+            المفروض يكون الفرق صفر دايماً. لو ظهر فرق، راجع: هل كل المشتركين عندهم قراءات
+            مدخلة؟ هل توزيع الفاقد (قسم 3) يطابق الفاقد الفعلي؟ هل فيه عمليات غاطس مش مربوطة بالفاتورة؟
         </p>
+    @endunless
+</div>
+
+<div class="card" style="padding:0;">
+    <div style="padding:22px 22px 0; display:flex; justify-content:space-between; align-items:flex-start; gap:12px; flex-wrap:wrap;">
+        <div>
+            <h2 style="margin:0;">النتيجة النهائية لكل مشترك</h2>
+            <p style="color:var(--text-muted); font-size:13px; margin:6px 0 0;">
+                كل عمود "شامل الفاقد" = الاستهلاك الأصلي + نصيب هذا المشترك من فرق العداد (الفاقد) المخصص له.
+            </p>
+        </div>
+        <a href="{{ route('billing-periods.share', $period) }}" target="_blank" class="btn btn-accent btn-sm" style="white-space:nowrap;">
+            📷 تصدير كصورة للمشتركين
+        </a>
     </div>
     <table style="margin-top:12px;">
         <thead>
             <tr>
                 <th>المشترك</th>
+                <th>القراءة المنزلية <small>(قبل → بعد)</small></th>
                 <th>الاستهلاك المنزلي <small>(شامل الفاقد)</small></th>
                 <th>استهلاك الغاطس <small>(شامل الفاقد)</small></th>
                 <th>الاستهلاك الكلي</th>
@@ -226,9 +277,18 @@
                     $homeTotal = $summary->home_consumption_kwh + $summary->loss_share_kwh;
                     // نصيب المشترك من فاقد/عمليات الغاطس غير المنسوبة = الإجمالي - عملياته الخاصة (المخزّنة فعلياً)
                     $ghattasExtraShare = $summary->ghattas_share_kwh - $summary->ghattas_own_kwh;
+                    $rawReading = $readingsBySubscriber->get($summary->subscriber_id);
                 @endphp
                 <tr>
                     <td style="white-space:nowrap;">{{ $summary->subscriber->name }}</td>
+
+                    <td class="num">
+                        @if ($rawReading)
+                            {{ number_format($rawReading->previous_reading, 3) }} → {{ number_format($rawReading->current_reading, 3) }}
+                        @else
+                            —
+                        @endif
+                    </td>
 
                     <td class="num">
                         <strong>{{ number_format($homeTotal, 3) }}</strong>

@@ -300,6 +300,16 @@ td.num { font-family: 'Roboto Mono', monospace; direction: ltr; text-align: left
 }
 .alert-success { background: var(--success-bg); color: var(--success); border-color: #c9e9d7; }
 .alert-error { background: var(--danger-bg); color: var(--danger); border-color: #f0cac5; }
+.alert-error--loud {
+  border: 2px solid var(--danger);
+  font-weight: 600;
+  box-shadow: 0 4px 14px rgba(192, 57, 43, 0.15);
+}
+.alert-error__title {
+  font-weight: 900;
+  font-size: 15px;
+  margin-bottom: 4px;
+}
 
 /* ---------- فارغ ---------- */
 .empty-state {

@@ -25,11 +25,14 @@
 
     <div class="page">
         @if (session('success'))
-            <div class="alert alert-success">{{ session('success') }}</div>
+            <div class="alert alert-success">✅ {{ session('success') }}</div>
         @endif
         @if (session('error') || $errors->any())
-            <div class="alert alert-error">
-                {{ session('error') }}
+            <div class="alert alert-error alert-error--loud">
+                <div class="alert-error__title">⚠️ فيه مشكلة، ما تمّت العملية</div>
+                @if (session('error'))
+                    <div>{{ session('error') }}</div>
+                @endif
                 @foreach ($errors->all() as $error)
                     <div>{{ $error }}</div>
                 @endforeach
@@ -38,6 +41,29 @@
 
         @yield('content')
     </div>
+
+    @if (session('error') || $errors->any() || session('success'))
+        <script>
+            // نافذة تنبيه إجبارية (نجاح أو فشل)، حتى لو الصفحة تحدثت بسرعة أو انتقلت لصفحة تانية
+            window.addEventListener('DOMContentLoaded', function () {
+                const errorMessages = [];
+                @if (session('error'))
+                    errorMessages.push(@json(session('error')));
+                @endif
+                @foreach ($errors->all() as $error)
+                    errorMessages.push(@json($error));
+                @endforeach
+
+                if (errorMessages.length) {
+                    alert('⚠️ فيه مشكلة، ما تمّت العملية:\n\n' + errorMessages.join('\n'));
+                }
+
+                @if (session('success'))
+                    alert('✅ ' + @json(session('success')));
+                @endif
+            });
+        </script>
+    @endif
 
 </body>
 </html>

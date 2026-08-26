@@ -20,50 +20,52 @@ class GhattasOperation extends Model
 
     protected static function booted(): void
     {
-        // ساعة الغاطس ساعة فيزيائية واحدة تُقرأ بالتسلسل عبر الزمن (بغض النظر عن الفترة/الفاتورة).
-        // كل عملية جديدة يجب أن تبدأ من حيث انتهت آخر عملية زمنياً قبلها بالضبط.
+        // ساعة الغاطس ساعة فيزيائية واحدة، وقراءاتها بطبيعتها بس بتزيد أبداً.
+        // كل عملية جديدة يجب أن تبدأ من حيث انتهت أعلى قراءة مسجّلة لغاية الآن —
+        // بالاعتماد على قيمة القراءة نفسها، مش على التاريخ المُدخل (اللي ممكن يكون فيه خطأ كتابة).
         static::creating(function (GhattasOperation $operation) {
+            $operation->assertRecordedBySubscriber();
             $operation->assertContinuity();
         });
 
         static::updating(function (GhattasOperation $operation) {
+            $operation->assertRecordedBySubscriber();
             $operation->assertContinuity();
         });
     }
 
     /**
-     * تتحقق أن previous_reading لهذه العملية = current_reading لآخر عملية سابقة لها زمنياً،
-     * وأن current_reading لأي عملية لاحقة (إن وُجدت) ستبقى متوافقة معها إذا كانت هذه تعديلاً.
+     * قراءة الغاطس يجب تكون مربوطة بمشترك محدد دايماً (مش عامة/بلا صاحب) —
+     * كل عملية تُحسب على صاحبها اللي سواها فعلياً، ما بتتوزع كاستهلاك مشترك بين الكل.
+     */
+    public function assertRecordedBySubscriber(): void
+    {
+        if (empty($this->recorded_by_subscriber_id)) {
+            throw ValidationException::withMessages([
+                'recorded_by_subscriber_id' => 'قراءة الغاطس يجب ربطها بمشترك محدد. ما بينفع تكون عامة بدون صاحب.',
+            ]);
+        }
+    }
+
+    /**
+     * تتحقق أن previous_reading لهذه العملية = أعلى current_reading مسجَّل بكل عمليات
+     * الغاطس لغاية الآن (باستثناء هذه العملية نفسها لو كانت تعديلاً).
+     *
+     * ليش بالقيمة مش بالتاريخ؟ لأن العداد الفيزيائي بطبيعته بس بيزيد أبداً، فأعلى رقم
+     * "بعد" مسجّل هو فعلياً آخر حالة حقيقية للعداد — بغض النظر شو التاريخ المكتوب على
+     * العملية (التاريخ ممكن يكون فيه خطأ كتابة/سنة غلط، بس الرقم نفسه أوثق مرجع).
      */
     public function assertContinuity(): void
     {
-        // آخر عملية سابقة زمنياً (باستثناء نفسها لو كانت تعديلاً)
-        $previousOp = static::query()
-            ->where('operation_at', '<', $this->operation_at)
+        $maxReading = static::query()
             ->when($this->exists, fn ($q) => $q->where('id', '!=', $this->id))
-            ->orderByDesc('operation_at')
-            ->first();
+            ->max('current_reading');
 
-        if ($previousOp && $this->differs((float) $previousOp->current_reading, (float) $this->previous_reading)) {
+        if ($maxReading !== null && $this->differs((float) $maxReading, (float) $this->previous_reading)) {
             throw ValidationException::withMessages([
-                'previous_reading' => "قراءة \"قبل\" ({$this->previous_reading}) لا تطابق قراءة \"بعد\" آخر عملية "
-                    . "سابقة بتاريخ {$previousOp->operation_at} (وهي {$previousOp->current_reading}). "
-                    . 'ساعة الغاطس ساعة واحدة متسلسلة ولا يجوز أن تقفز أو ترجع.',
-            ]);
-        }
-
-        // أول عملية لاحقة زمنياً (لو موجودة) يجب أن تبقى متوافقة مع current_reading الجديدة
-        $nextOp = static::query()
-            ->where('operation_at', '>', $this->operation_at)
-            ->when($this->exists, fn ($q) => $q->where('id', '!=', $this->id))
-            ->orderBy('operation_at')
-            ->first();
-
-        if ($nextOp && $this->differs((float) $this->current_reading, (float) $nextOp->previous_reading)) {
-            throw ValidationException::withMessages([
-                'current_reading' => "قراءة \"بعد\" ({$this->current_reading}) لا تطابق قراءة \"قبل\" العملية "
-                    . "اللاحقة بتاريخ {$nextOp->operation_at} (وهي {$nextOp->previous_reading}). "
-                    . 'يجب تعديل تلك العملية أيضاً أو مراجعة القراءات.',
+                'previous_reading' => "قراءة \"قبل\" ({$this->previous_reading}) لا تطابق أعلى قراءة \"بعد\" "
+                    . "مسجّلة بالنظام لغاية الآن (وهي {$maxReading}). ساعة الغاطس ساعة واحدة متسلسلة، "
+                    . 'ولازم كل عملية جديدة تبدأ من هذا الرقم بالضبط، بغض النظر عن التاريخ المُدخل.',
             ]);
         }
     }

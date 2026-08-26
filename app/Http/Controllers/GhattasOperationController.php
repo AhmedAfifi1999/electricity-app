@@ -31,7 +31,9 @@ class GhattasOperationController extends Controller
             'current_reading' => 'required|numeric|gte:previous_reading',
             'image_before_path' => 'nullable|string',
             'image_after_path' => 'nullable|string',
-            'recorded_by_subscriber_id' => 'nullable|exists:subscribers,id',
+            'recorded_by_subscriber_id' => 'required|exists:subscribers,id',
+        ], [
+            'recorded_by_subscriber_id.required' => 'قراءة الغاطس يجب ربطها بمشترك محدد (recorded_by_subscriber_id إجباري).',
         ]);
 
         try {

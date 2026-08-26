@@ -47,7 +47,15 @@
                             @endphp
                             <span class="badge {{ $badge[0] }}">{{ $badge[1] }}</span>
                         </td>
-                        <td><a href="{{ route('billing-periods.show', $period) }}" class="btn btn-ghost btn-sm">فتح ←</a></td>
+                        <td>
+                            <a href="{{ route('billing-periods.show', $period) }}" class="btn btn-ghost btn-sm">فتح ←</a>
+                            <form method="POST" action="{{ route('billing-periods.destroy', $period) }}" style="display:inline;"
+                                  onsubmit="return confirm('متأكد إنك بدك تحذف هذه الفاتورة نهائياً؟\n\nرح تنحذف: كل القراءات المنزلية، النتائج المحسوبة، الدفعات المسجَّلة، نسب التوزيع، وكل عمليات الغاطس المرتبطة بها (حذف فعلي، مش فك ربط).\n\n⚠️ هذا ممكن يكسر تسلسل قراءات الغاطس لو فيه عمليات بفواتير تانية مبنية على قراءات هذه الفاتورة.\n\nهذا الإجراء لا يمكن التراجع عنه.');">
+                                @csrf
+                                @method('DELETE')
+                                <button type="submit" class="btn btn-ghost btn-sm" style="color:var(--danger); border-color:#f0cac5;">🗑</button>
+                            </form>
+                        </td>
                     </tr>
                 @endforeach
             </tbody>

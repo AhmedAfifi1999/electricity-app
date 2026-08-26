@@ -60,12 +60,22 @@ class ExampleSeeder extends Seeder
             'current_reading' => 304, // فرق = 4
         ]);
 
-        // عملية تعبئة غاطس واحدة بفرق 10
+        // عملية تعبئة غاطس بفرق 10، مقسومة لعمليتين منسوبتين حسب نفس نسبة الاستهلاك المنزلي
+        // (6 لأحمد و4 لسامي) حتى تبقى نتيجة المثال (13.2/8.8) صحيحة كما هي موثّقة تحت.
+        // ساعة الغاطس سلسلة واحدة عامة بكل النظام (تبدأ من 0 هون كأول قراءة إطلاقاً بالسيدر)
         GhattasOperation::create([
             'billing_period_id' => $period->id,
             'operation_at' => now()->subDays(3),
-            'previous_reading' => 200,
-            'current_reading' => 210, // فرق = 10
+            'previous_reading' => 0,
+            'current_reading' => 6, // 6 لأحمد
+            'recorded_by_subscriber_id' => $ahmad->id,
+        ]);
+        GhattasOperation::create([
+            'billing_period_id' => $period->id,
+            'operation_at' => now()->subDays(3)->addMinute(),
+            'previous_reading' => 6,
+            'current_reading' => 10, // 4 لسامي (المجموع يبقى 10)
+            'recorded_by_subscriber_id' => $sami->id,
         ]);
 
         // تنفيذ الحساب
@@ -161,36 +171,41 @@ class ExampleSeeder extends Seeder
 
         // ============================================================
         // مثال ثالث: تسلسل قراءات ساعة الغاطس (ساعة فيزيائية واحدة مستمرة)
-        // كل عملية "قبل" يجب أن تساوي "بعد" آخر عملية قبلها زمنياً بالضبط
+        // التحقق الآن بالقيمة (أعلى قراءة "بعد" مسجّلة إطلاقاً) مش بالتاريخ —
+        // فكل عملية جديدة لازم "قبلها" يساوي أعلى قراءة موجودة حالياً بكل الجدول
         // ============================================================
-        $this->command->info('--- تسلسل عمليات الغاطس ---');
+        $this->command->info('--- تسلسل عمليات الغاطس (بالقيمة، مش بالتاريخ) ---');
 
-        // عملية 1/8: قبل 0.8 - بعد 1.5
+        // أعلى قراءة لغاية الآن هي 10 (من مثال أحمد/سامي فوق) - نكمل منها
         \App\Models\GhattasOperation::create([
             'operation_at' => '2026-08-01 10:00:00',
-            'previous_reading' => 0.8,
-            'current_reading' => 1.5,
+            'previous_reading' => 10, // == أعلى current_reading مسجّل لغاية الآن
+            'current_reading' => 10.7,
+            'recorded_by_subscriber_id' => $ahmad->id, // مثال توضيحي بس للتسلسل، مش جزء من فاتورة فعلية
         ]);
-        $this->command->info('عملية 1/8 (0.8 → 1.5): تمت بنجاح ✓');
+        $this->command->info('عملية 1 (10 → 10.7): تمت بنجاح ✓');
 
-        // عملية 5/8: قبل يجب أن يساوي 1.5 بالضبط (نفس آخر "بعد")
+        // لازم "قبلها" يساوي 10.7 بالضبط (آخر أعلى قراءة)
         \App\Models\GhattasOperation::create([
             'operation_at' => '2026-08-05 09:00:00',
-            'previous_reading' => 1.5, // == current_reading لعملية 1/8
-            'current_reading' => 2.3,
+            'previous_reading' => 10.7,
+            'current_reading' => 11.5,
+            'recorded_by_subscriber_id' => $sami->id,
         ]);
-        $this->command->info('عملية 5/8 (1.5 → 2.3): تمت بنجاح ✓ (تسلسل صحيح)');
+        $this->command->info('عملية 2 (10.7 → 11.5): تمت بنجاح ✓ (تسلسل صحيح)');
 
-        // محاولة تسجيل عملية بفجوة (قبل = 2.8 بينما آخر "بعد" = 2.3) => يجب أن تُرفض
+        // محاولة تسجيل عملية بقيمة غلط (قبل = 2.8 بينما أعلى قراءة فعلية = 11.5) => يجب أن تُرفض
+        // (حتى لو حطينا لها تاريخ "منطقي" لاحق، القيمة هي المعيار الآن مش التاريخ)
         try {
             \App\Models\GhattasOperation::create([
                 'operation_at' => '2026-08-09 09:00:00',
-                'previous_reading' => 2.8, // فجوة! لا تساوي 2.3
+                'previous_reading' => 2.8, // غلط! ما يساوي 11.5 (أعلى قراءة فعلية حالياً)
                 'current_reading' => 3.3,
+                'recorded_by_subscriber_id' => $ahmad->id,
             ]);
-            $this->command->error('خطأ: كان يجب أن تُرفض هذه العملية بسبب الفجوة!');
+            $this->command->error('خطأ: كان يجب أن تُرفض هذه العملية بسبب عدم تطابق القيمة!');
         } catch (\Illuminate\Validation\ValidationException $e) {
-            $this->command->info('عملية بفجوة (2.8 → 3.3): رُفضت بنجاح ✓ - ' . $e->getMessage());
+            $this->command->info('عملية بقيمة غلط (previous=2.8): رُفضت بنجاح ✓ - ' . $e->getMessage());
         }
 
         // ============================================================
@@ -225,25 +240,25 @@ class ExampleSeeder extends Seeder
         ]);
 
         // أبو أحمد يعبّي أول مرة، منسوبة له
-        // (تواريخ بعد آخر عملية ناجحة بالسيدر، والقراءة تكمل من حيث وقفت: آخر "بعد" كان 2.3)
+        // (القيمة تكمل من أعلى قراءة فعلية لغاية الآن: 11.5)
         \App\Models\GhattasOperation::create([
             'billing_period_id' => $periodGhattas->id,
             'operation_at' => '2026-08-10 11:00:00',
-            'previous_reading' => 2.3, 'current_reading' => 3.3, // == current_reading لعملية 5/8 السابقة
+            'previous_reading' => 11.5, 'current_reading' => 12.5,
             'recorded_by_subscriber_id' => $abuAhmad->id,
         ]);
         // محمد يعبّي، منسوبة له
         \App\Models\GhattasOperation::create([
             'billing_period_id' => $periodGhattas->id,
             'operation_at' => '2026-08-10 12:00:00',
-            'previous_reading' => 3.3, 'current_reading' => 4.3,
+            'previous_reading' => 12.5, 'current_reading' => 13.5,
             'recorded_by_subscriber_id' => $mohammad->id,
         ]);
         // أبو أحمد يعبّي ثاني مرة، منسوبة له (هيك يصير عنده 2 ك.و إجمالي)
         \App\Models\GhattasOperation::create([
             'billing_period_id' => $periodGhattas->id,
             'operation_at' => '2026-08-10 13:00:00',
-            'previous_reading' => 4.3, 'current_reading' => 5.3,
+            'previous_reading' => 13.5, 'current_reading' => 14.5,
             'recorded_by_subscriber_id' => $abuAhmad->id,
         ]);
 
