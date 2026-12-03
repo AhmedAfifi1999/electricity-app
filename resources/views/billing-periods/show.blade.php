@@ -168,18 +168,18 @@
 {{-- ================= 3) توزيع الفاقد ================= --}}
 <div class="card">
     <h2><span class="eyebrow">3</span> توزيع الفاقد ({{ number_format($preview['loss'], 3) }} ك.و)</h2>
-    <form method="POST" action="{{ route('billing-periods.settings', $period) }}">
+    <form method="POST" action="{{ route('billing-periods.settings', $period) }}" id="settings-form">
         @csrf
-        <div class="form-grid" style="margin-bottom:16px;">
+        <div class="form-grid" style="margin-bottom:8px;">
             <div class="field">
-                <label for="loss_to_home_kwh">نصيب المنزلي من الفاقد <small>(اتركه فاضي = كله على الغاطس)</small></label>
+                <label for="loss_to_home_kwh">نصيب المنزلي من الفاقد</label>
                 <input type="number" step="0.001" name="loss_to_home_kwh" id="loss_to_home_kwh"
-                       value="{{ old('loss_to_home_kwh', $period->loss_to_home_kwh) }}" placeholder="0">
+                       value="{{ old('loss_to_home_kwh', $period->loss_to_home_kwh) }}" placeholder="الباقي">
             </div>
             <div class="field">
                 <label for="loss_to_ghattas_kwh">نصيب الغاطس من الفاقد</label>
                 <input type="number" step="0.001" name="loss_to_ghattas_kwh" id="loss_to_ghattas_kwh"
-                       value="{{ old('loss_to_ghattas_kwh', $period->loss_to_ghattas_kwh) }}" placeholder="{{ number_format($preview['loss'],3) }}">
+                       value="{{ old('loss_to_ghattas_kwh', $period->loss_to_ghattas_kwh) }}" placeholder="الباقي">
             </div>
             <div class="field">
                 <label for="distribution_mode">طريقة التوزيع على المشتركين</label>
@@ -189,18 +189,34 @@
                 </select>
             </div>
         </div>
+        <p style="color:var(--text-muted); font-size:13px; margin:0 0 10px;">
+            اكتب رقم لواحد منهم بس والباقي بيروح للتاني تلقائياً. لو تركت الاتنين فاضيين = كل الفاقد عالغاطس.
+        </p>
+        <div style="font-size:13px; margin-bottom:12px;">
+            <strong>التوزيع المحفوظ حالياً:</strong>
+            منزلي <span class="num">{{ number_format($preview['loss_to_home'], 3) }}</span>
+            + غاطس <span class="num">{{ number_format($preview['loss_to_ghattas'], 3) }}</span> ك.و
+            @if ($preview['split_error'])
+                <div style="color:var(--danger); margin-top:6px;">⚠️ {{ $preview['split_error'] }}</div>
+            @endif
+        </div>
         <button type="submit" class="btn btn-ghost">حفظ إعدادات التوزيع</button>
+        @if ($period->status === 'calculated')
+            <span style="color:var(--text-muted); font-size:12px; margin-right:8px;">(بعد الحفظ بتنعاد حسبة الفاتورة تلقائياً)</span>
+        @endif
     </form>
 </div>
 
 {{-- ================= 4) احسب الفاتورة ================= --}}
 <div class="card" style="text-align:center; background: var(--primary-light); border-color: var(--primary);">
-    <form method="POST" action="{{ route('billing-periods.run-calculate', $period) }}">
-        @csrf
-        <button type="submit" class="btn btn-primary" style="font-size:16px; padding:14px 32px;">
-            🧮 احسب الفاتورة الآن
-        </button>
-    </form>
+    {{-- الزر مربوط بفورم الإعدادات (form=) فبيبعت حقول الفاقد المكتوبة قدامك ويحفظها قبل ما يحسب --}}
+    <button type="submit" form="settings-form" formaction="{{ route('billing-periods.run-calculate', $period) }}"
+            class="btn btn-primary" style="font-size:16px; padding:14px 32px;">
+        🧮 احسب الفاتورة الآن
+    </button>
+    <p style="color:var(--text-muted); font-size:12px; margin:10px 0 0;">
+        بيحفظ توزيع الفاقد المكتوب بالقسم 3 قبل ما يحسب، فما في داعي تضغط "حفظ" لحاله.
+    </p>
 </div>
 
 {{-- ================= 5) النتيجة النهائية + الدفعات ================= --}}
@@ -252,9 +268,23 @@
                 كل عمود "شامل الفاقد" = الاستهلاك الأصلي + نصيب هذا المشترك من فرق العداد (الفاقد) المخصص له.
             </p>
         </div>
-        <a href="{{ route('billing-periods.share', $period) }}" target="_blank" class="btn btn-accent btn-sm" style="white-space:nowrap;">
-            📷 تصدير كصورة للمشتركين
-        </a>
+        @php
+            $unpaidCount = $period->summaries->filter(fn ($s) => ($s->total_cost - $s->amount_paid) > 0.0005)->count();
+        @endphp
+        <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            @if ($unpaidCount > 0)
+                <form method="POST" action="{{ route('billing-periods.pay-all', $period) }}"
+                      onsubmit="return confirm('رح يتسجّل دفع كامل المتبقي من هذه الفاتورة لـ {{ $unpaidCount }} مشترك.\n\nتأكد إنهم فعلاً دفعوا. كمّل؟');">
+                    @csrf
+                    <button type="submit" class="btn btn-primary btn-sm" style="white-space:nowrap;">✅ تم دفع الكل</button>
+                </form>
+            @else
+                <span class="badge badge-credit">✅ الكل مسدَّد</span>
+            @endif
+            <a href="{{ route('billing-periods.share', $period) }}" target="_blank" class="btn btn-accent btn-sm" style="white-space:nowrap;">
+                📷 تصدير كصورة للمشتركين
+            </a>
+        </div>
     </div>
     <table style="margin-top:12px;">
         <thead>

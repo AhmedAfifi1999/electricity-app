@@ -42,47 +42,37 @@
 
     <h2 style="margin-top:20px;"><span class="eyebrow">2</span> ترتيب الأعمدة بالجدول اللي رح تلصقه</h2>
     <p style="color:var(--text-muted); font-size:13px; margin-top:-8px;">
-        حدد كل عمود شو بيمثّل بالضبط بالترتيب من اليمين لليسار متل ما هو بجدولك (الإعداد
-        الافتراضي مطابق للترتيب: التاريخ، القراءة بعد، القراءة قبل، اسم المشترك).
+        حدد كل عمود شو بيمثّل بنفس ترتيبه بجدولك. أي عمود مش محتاجه (زي اسم اليوم:
+        الاثنين، الثلاثاء...) اختار له "تجاهل". الإعداد الافتراضي مطابق للترتيب:
+        اسم المشترك، القراءة قبل، القراءة بعد، اسم اليوم، التاريخ — وبيتحفّظ تلقائياً
+        لما تغيّره.
     </p>
+    @php
+        $colOptions = [
+            'name' => 'اسم المشترك',
+            'previous' => 'القراءة قبل',
+            'current' => 'القراءة بعد',
+            'date' => 'التاريخ',
+            'ignore' => 'تجاهل (مثل اسم اليوم)',
+        ];
+        $colDefaults = ['name', 'previous', 'current', 'ignore', 'date'];
+    @endphp
     <div class="form-grid">
-        <div class="field">
-            <label>العمود 1</label>
-            <select id="col1">
-                <option value="date" selected>التاريخ</option>
-                <option value="current">القراءة بعد</option>
-                <option value="previous">القراءة قبل</option>
-                <option value="name">اسم المشترك</option>
-            </select>
-        </div>
-        <div class="field">
-            <label>العمود 2</label>
-            <select id="col2">
-                <option value="date">التاريخ</option>
-                <option value="current" selected>القراءة بعد</option>
-                <option value="previous">القراءة قبل</option>
-                <option value="name">اسم المشترك</option>
-            </select>
-        </div>
-        <div class="field">
-            <label>العمود 3</label>
-            <select id="col3">
-                <option value="date">التاريخ</option>
-                <option value="current">القراءة بعد</option>
-                <option value="previous" selected>القراءة قبل</option>
-                <option value="name">اسم المشترك</option>
-            </select>
-        </div>
-        <div class="field">
-            <label>العمود 4</label>
-            <select id="col4">
-                <option value="date">التاريخ</option>
-                <option value="current">القراءة بعد</option>
-                <option value="previous">القراءة قبل</option>
-                <option value="name" selected>اسم المشترك</option>
-            </select>
-        </div>
+        @foreach ($colDefaults as $i => $default)
+            <div class="field">
+                <label>العمود {{ $i + 1 }}</label>
+                <select id="col{{ $i + 1 }}" class="col-select">
+                    @foreach ($colOptions as $value => $label)
+                        <option value="{{ $value }}" {{ $value === $default ? 'selected' : '' }}>{{ $label }}</option>
+                    @endforeach
+                </select>
+            </div>
+        @endforeach
     </div>
+    <p style="color:var(--text-muted); font-size:12px; margin-top:4px;">
+        صيغ التاريخ المقبولة: 2026-09-25 &nbsp;|&nbsp; 25/09/2026 &nbsp;|&nbsp; 25-09-2026
+        &nbsp;|&nbsp; 25-09/2026 &nbsp;|&nbsp; 25.09.2026 &nbsp;|&nbsp; 13/8 (بدون سنة — بتاخد السنة من فوق)
+    </p>
 
     <h2 style="margin-top:20px;"><span class="eyebrow">3</span> الصق البيانات هون</h2>
     <p style="color:var(--text-muted); font-size:13px; margin-top:-8px;">
@@ -90,9 +80,8 @@
         الفواصل بين الأعمدة بتنحفظ تلقائياً (Tab).
     </p>
     <textarea id="paste-area" rows="8" style="width:100%; font-family:'Roboto Mono',monospace; font-size:13px; direction:ltr; text-align:right;"
-        placeholder="13/8	1164.9	1164.6	عمتي منال
-13/8	1165.9	1164.9	دار سعيد العفيفي
-..."></textarea>
+        placeholder="يونس	1223.2	1224.6	الاثنين	28-09-2026
+سلامه	1224.6	1225.8	الثلاثاء	29-09-2026"></textarea>
 
     <div style="margin-top:14px;">
         <button type="button" class="btn btn-primary" onclick="buildPreview()">🔍 معاينة قبل الحفظ</button>
@@ -135,42 +124,88 @@
 <script>
 const subscribers = @json($subscribers); // [{id, name}]
 
+function toWesternDigits(s) {
+    return String(s)
+        .replace(/[٠-٩]/g, d => '٠١٢٣٤٥٦٧٨٩'.indexOf(d))
+        .replace(/[۰-۹]/g, d => '۰۱۲۳۴۵۶۷۸۹'.indexOf(d));
+}
+
+// توحيد الكتابة العربية عشان "سلامه" تطابق "سلامة" و"ابو" تطابق "أبو"
 function normalizeName(s) {
-    return (s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+    return toWesternDigits(s || '')
+        .replace(/[\u064B-\u0652\u0640]/g, '')
+        .replace(/[أإآ]/g, 'ا')
+        .replace(/ة/g, 'ه')
+        .replace(/ى/g, 'ي')
+        .trim().replace(/\s+/g, ' ').toLowerCase();
 }
 
 function findSubscriberId(name) {
     const target = normalizeName(name);
+    if (!target) return null;
     const exact = subscribers.find(s => normalizeName(s.name) === target);
     if (exact) return exact.id;
-    // مطابقة جزئية (لو الاسم الملصوق فيه كلمات إضافية)
-    const partial = subscribers.find(s => target.includes(normalizeName(s.name)) || normalizeName(s.name).includes(target));
-    return partial ? partial.id : null;
+    // مطابقة جزئية: بس لو في مشترك واحد يطابق (غير هيك الأفضل المستخدم يختار بإيده)
+    const partial = subscribers.filter(s => {
+        const n = normalizeName(s.name);
+        return target.includes(n) || n.includes(target);
+    });
+    return partial.length === 1 ? partial[0].id : null;
 }
 
-function parseDate(raw, year) {
-    raw = String(raw).trim();
+function buildIso(y, mo, d) {
+    y = parseInt(y, 10); mo = parseInt(mo, 10); d = parseInt(d, 10);
+    if (mo > 12 && d <= 12) { const t = mo; mo = d; d = t; }
+    if (mo < 1 || mo > 12 || d < 1 || d > 31 || y < 2000 || y > 2100) return null;
+    const dt = new Date(Date.UTC(y, mo - 1, d));
+    if (dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null; // يوم مش موجود بالشهر
+    return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+}
 
-    // الصيغة الدولية: سنة-شهر-يوم (مثال: 2026-08-21)
-    const isoMatch = raw.match(/(\d{4})\s*-\s*(\d{1,2})\s*-\s*(\d{1,2})/);
-    if (isoMatch) {
-        const y = isoMatch[1];
-        const month = isoMatch[2].padStart(2, '0');
-        const day = isoMatch[3].padStart(2, '0');
-        return `${y}-${month}-${day}`;
+// بتقبل: 2026-09-25 | 25/09/2026 | 25-09-2026 | 25-09/2026 | 25.09.2026 | 25-09-26 | 13/8
+// (اليوم أول لو السنة آخر، والسنة أول لو 4 خانات بالبداية)
+function parseDate(raw, defaultYear) {
+    const s = toWesternDigits(raw || '').trim();
+    if (!s) return null;
+
+    const m3 = s.match(/(\d{1,4})\s*[-\/.]\s*(\d{1,2})\s*[-\/.]\s*(\d{1,4})/);
+    if (m3) {
+        const [, a, b, c] = m3;
+        if (a.length === 4) return buildIso(a, b, c);          // سنة-شهر-يوم
+        if (c.length === 4) return buildIso(c, b, a);          // يوم-شهر-سنة
+        if (c.length === 2) return buildIso('20' + c, b, a);   // يوم-شهر-سنتين
+        return null;
     }
 
-    // صيغة يوم/شهر (ممكن تسبقها كلمة عربية زي اسم اليوم، بنتجاهلها)
-    const slashMatch = raw.match(/(\d{1,2})\s*\/\s*(\d{1,2})(?:\s*\/\s*(\d{2,4}))?/);
-    if (slashMatch) {
-        const day = slashMatch[1].padStart(2, '0');
-        const month = slashMatch[2].padStart(2, '0');
-        const y = slashMatch[3] ? (slashMatch[3].length === 2 ? '20' + slashMatch[3] : slashMatch[3]) : year;
-        return `${y}-${month}-${day}`;
-    }
+    const m2 = s.match(/(\d{1,2})\s*[-\/]\s*(\d{1,2})(?!\d)/);   // يوم/شهر بدون سنة
+    if (m2) return buildIso(defaultYear, m2[2], m2[1]);
 
     return null;
 }
+
+// حفظ/استرجاع ترتيب الأعمدة المختار (عشان ما تعيد اختياره كل مرة)
+const COLS_KEY = 'ghattas_bulk_columns_v2';
+function restoreColumns() {
+    try {
+        const saved = JSON.parse(localStorage.getItem(COLS_KEY) || 'null');
+        if (Array.isArray(saved)) {
+            saved.forEach((val, i) => {
+                const el = document.getElementById('col' + (i + 1));
+                if (el && [...el.options].some(o => o.value === val)) el.value = val;
+            });
+        }
+    } catch (e) { /* مش مشكلة لو التخزين غير متاح */ }
+}
+function saveColumns() {
+    try {
+        const vals = [1, 2, 3, 4, 5].map(i => document.getElementById('col' + i).value);
+        localStorage.setItem(COLS_KEY, JSON.stringify(vals));
+    } catch (e) {}
+}
+window.addEventListener('DOMContentLoaded', () => {
+    restoreColumns();
+    document.querySelectorAll('.col-select').forEach(el => el.addEventListener('change', saveColumns));
+});
 
 let parsedRows = [];
 
@@ -179,12 +214,7 @@ function buildPreview() {
     if (!text) { alert('الصق البيانات أول شي.'); return; }
 
     const year = document.getElementById('default_year').value;
-    const order = [
-        document.getElementById('col1').value,
-        document.getElementById('col2').value,
-        document.getElementById('col3').value,
-        document.getElementById('col4').value,
-    ];
+    const order = [1, 2, 3, 4, 5].map(i => document.getElementById('col' + i).value);
 
     const lines = text.split('\n').map(l => l.trim()).filter(l => l.length);
     parsedRows = [];
@@ -195,9 +225,18 @@ function buildPreview() {
         cells = cells.map(c => c.trim());
 
         const row = { date: '', previous: '', current: '', name: '' };
-        order.forEach((key, i) => { if (cells[i] !== undefined) row[key] = cells[i]; });
+        order.forEach((key, i) => {
+            if (key !== 'ignore' && cells[i] !== undefined) row[key] = cells[i];
+        });
 
-        const isoDate = parseDate(row.date, year);
+        let isoDate = parseDate(row.date, year);
+        // لو العمود المحدد للتاريخ ما انفهم، نجرّب باقي خلايا السطر (احتياط لو الترتيب اختلف)
+        if (!isoDate) {
+            for (const c of cells) {
+                const d = parseDate(c, year);
+                if (d) { isoDate = d; break; }
+            }
+        }
         // نشيل فواصل الآلاف (1,171.500 → 1171.500) قبل التحويل لرقم
         const previous = parseFloat(String(row.previous).replace(/,/g, ''));
         const current = parseFloat(String(row.current).replace(/,/g, ''));

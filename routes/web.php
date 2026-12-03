@@ -39,6 +39,7 @@ Route::post('/billing-periods/{period}/link-ghattas', [WebBillingPeriodControlle
 Route::post('/billing-periods/{period}/settings', [WebBillingPeriodController::class, 'updateSettings'])->name('billing-periods.settings');
 Route::post('/billing-periods/{period}/run-calculate', [WebBillingPeriodController::class, 'runCalculate'])->name('billing-periods.run-calculate');
 Route::post('/billing-periods/{period}/record-payment', [WebBillingPeriodController::class, 'recordPayment'])->name('billing-periods.record-payment');
+Route::post('/billing-periods/{period}/pay-all', [WebBillingPeriodController::class, 'payAll'])->name('billing-periods.pay-all');
 Route::delete('/billing-periods/{period}', [WebBillingPeriodController::class, 'destroy'])->name('billing-periods.destroy');
 
 /*

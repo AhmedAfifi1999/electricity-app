@@ -79,27 +79,9 @@ class ConsumptionCalculatorService
         // 4) الفاقد (ممكن يكون سالب لو في خطأ قراءة - نتركه كما هو للمراجعة)
         $loss = $mainConsumption - ($totalHomeConsumption + $totalGhattasConsumption);
 
-        // 5) توزيع الفاقد بالكيلوواط مباشرة بين المنزلي والغاطس
-        //    لو ما تم تحديدهما (null أو نص فاضي "" - حماية من بيانات قديمة): الافتراضي كل الفاقد عالغاطس
-        $lossHomeRaw = $period->loss_to_home_kwh === '' ? null : $period->loss_to_home_kwh;
-        $lossGhattasRaw = $period->loss_to_ghattas_kwh === '' ? null : $period->loss_to_ghattas_kwh;
-
-        if ($lossHomeRaw === null && $lossGhattasRaw === null) {
-            $lossToHome = 0.0;
-            $lossToGhattas = $loss;
-        } else {
-            $lossToHome = (float) ($lossHomeRaw ?? 0);
-            $lossToGhattas = (float) ($lossGhattasRaw ?? 0);
-
-            // تحقق أن مجموع ما حدده المسؤول يطابق الفاقد الفعلي المحسوب (بسماحية بسيطة لفروقات التقريب)
-            $diff = round(($lossToHome + $lossToGhattas) - $loss, 3);
-            abort_if(
-                abs($diff) > 0.01,
-                422,
-                "مجموع (loss_to_home_kwh + loss_to_ghattas_kwh = " . ($lossToHome + $lossToGhattas) . ") "
-                . "لا يطابق الفاقد الفعلي المحسوب ({$loss} ك.و). راجع القيم قبل الحساب."
-            );
-        }
+        // 5) توزيع الفاقد بالكيلوواط مباشرة بين المنزلي والغاطس (انظر resolveLossSplit)
+        [$lossToHome, $lossToGhattas, $splitError] = $this->resolveLossSplit($period, $loss);
+        abort_if($splitError !== null, 422, $splitError);
 
         // العمليات غير المنسوبة لحد + فاقد الغاطس، سوا بيتوزعوا على المشتركين
         // حسب نسبة استهلاك كل واحد من الغاطس (مش نسبة استهلاكه المنزلي)
@@ -263,17 +245,8 @@ class ConsumptionCalculatorService
 
         $loss = $mainConsumption - ($totalHomeConsumption + $totalGhattasConsumption);
 
-        // نفس منطق calculate(): افتراضياً كل الفاقد للغاطس إن لم يُحدَّد شيء (null أو "")
-        $lossHomeRaw = $period->loss_to_home_kwh === '' ? null : $period->loss_to_home_kwh;
-        $lossGhattasRaw = $period->loss_to_ghattas_kwh === '' ? null : $period->loss_to_ghattas_kwh;
-
-        if ($lossHomeRaw === null && $lossGhattasRaw === null) {
-            $lossToHome = 0.0;
-            $lossToGhattas = $loss;
-        } else {
-            $lossToHome = (float) ($lossHomeRaw ?? 0);
-            $lossToGhattas = (float) ($lossGhattasRaw ?? 0);
-        }
+        // نفس منطق calculate() بالضبط (دالة وحدة للاتنين)
+        [$lossToHome, $lossToGhattas, $splitError] = $this->resolveLossSplit($period, $loss);
 
         return [
             'main_consumption' => round($mainConsumption, 3),
@@ -283,7 +256,57 @@ class ConsumptionCalculatorService
             'loss' => round($loss, 3),
             'loss_to_home' => round($lossToHome, 3),
             'loss_to_ghattas' => round($lossToGhattas, 3),
-            'matches_loss' => abs(round(($lossToHome + $lossToGhattas) - $loss, 3)) <= 0.01,
+            'matches_loss' => $splitError === null,
+            'split_error' => $splitError,
         ];
+    }
+
+    /**
+     * يحدد نصيب المنزلي ونصيب الغاطس من الفاقد (ك.و)، حسب اللي محفوظ على الفاتورة:
+     *  - الاتنين فاضيين (null أو ""): كل الفاقد عالغاطس.
+     *  - واحد منهم بس محدد: التاني = الباقي من الفاقد (بيتحسب لحظة الحساب، فما بيصير قديم
+     *    لو تغيّرت القراءات وتغيّر الفاقد).
+     *  - الاتنين محددين: لازم مجموعهم = الفاقد (سماحية 0.01 لفرق التقريب).
+     *
+     * @return array{0: float, 1: float, 2: ?string} [نصيب المنزلي، نصيب الغاطس، رسالة خطأ أو null]
+     */
+    protected function resolveLossSplit(BillingPeriod $period, float $loss): array
+    {
+        $home = $period->loss_to_home_kwh === '' ? null : $period->loss_to_home_kwh;
+        $ghattas = $period->loss_to_ghattas_kwh === '' ? null : $period->loss_to_ghattas_kwh;
+
+        $fmt = fn (float $n): string => number_format($n, 3);
+
+        if ($home === null && $ghattas === null) {
+            return [0.0, $loss, null];
+        }
+
+        if ($ghattas === null) {
+            $h = (float) $home;
+            $g = $loss - $h;
+            $error = $g < -0.01
+                ? "نصيب المنزلي ({$fmt($h)} ك.و) أكبر من الفاقد الكلي ({$fmt($loss)} ك.و)."
+                : null;
+
+            return [$h, $g, $error];
+        }
+
+        if ($home === null) {
+            $g = (float) $ghattas;
+            $h = $loss - $g;
+            $error = $h < -0.01
+                ? "نصيب الغاطس ({$fmt($g)} ك.و) أكبر من الفاقد الكلي ({$fmt($loss)} ك.و)."
+                : null;
+
+            return [$h, $g, $error];
+        }
+
+        $h = (float) $home;
+        $g = (float) $ghattas;
+        $error = abs(round(($h + $g) - $loss, 3)) > 0.01
+            ? "نصيب المنزلي ({$fmt($h)}) + نصيب الغاطس ({$fmt($g)}) = {$fmt($h + $g)}، وهذا ما بيطابق الفاقد الفعلي ({$fmt($loss)} ك.و)."
+            : null;
+
+        return [$h, $g, $error];
     }
 }

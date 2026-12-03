@@ -132,8 +132,11 @@ class BillingPeriodController extends Controller
         }, 'تم ربط عملية الغاطس بالفاتورة.', $period, 'ربط عملية غاطس');
     }
 
-    /** تحديث كيفية توزيع الفاقد (بالكيلوواط) ونمط التوزيع بين المشتركين */
-    public function updateSettings(Request $request, BillingPeriod $period)
+    /**
+     * تحقق وتنظيف حقول توزيع الفاقد (نفس الحقول بتجي من فورم الإعدادات سواء ضغطت
+     * "حفظ" أو "احسب"): الحقل الفاضي يتحول لـ null حقيقي.
+     */
+    protected function validatedLossSettings(Request $request): array
     {
         $data = $request->validate([
             'loss_to_home_kwh' => 'nullable|numeric|min:0',
@@ -141,19 +144,70 @@ class BillingPeriodController extends Controller
             'distribution_mode' => 'required|in:auto,manual',
         ]);
 
-        // تحويل صريح: حقل فاضي بالفورم يجب يتحول لـ null حقيقي (مش نص فاضي "")،
-        // وإلا بينكسر شرط "الافتراضي = كل الفاقد عالغاطس" بخدمة الحساب.
-        $data['loss_to_home_kwh'] = $data['loss_to_home_kwh'] === '' ? null : $data['loss_to_home_kwh'];
-        $data['loss_to_ghattas_kwh'] = $data['loss_to_ghattas_kwh'] === '' ? null : $data['loss_to_ghattas_kwh'];
+        foreach (['loss_to_home_kwh', 'loss_to_ghattas_kwh'] as $key) {
+            if (! array_key_exists($key, $data) || $data[$key] === '') {
+                $data[$key] = null;
+            }
+        }
 
-        return $this->safely(function () use ($period, $data) {
-            $period->update($data);
-        }, 'تم تحديث إعدادات توزيع الفاقد.', $period, 'تحديث إعدادات التوزيع');
+        return $data;
     }
 
-    /** زر "احسب الفاتورة" */
-    public function runCalculate(BillingPeriod $period)
+    /**
+     * تحديث كيفية توزيع الفاقد (بالكيلوواط) ونمط التوزيع بين المشتركين.
+     * لو الفاتورة محسوبة أصلاً، بتنعاد الحسبة تلقائياً بعد الحفظ، فالجدول ما بيضل بنتيجة قديمة.
+     */
+    public function updateSettings(Request $request, BillingPeriod $period)
     {
+        $data = $this->validatedLossSettings($request);
+        $wasCalculated = $period->status === 'calculated';
+
+        try {
+            $period->update($data);
+        } catch (\Throwable $e) {
+            Log::error('فشل تحديث إعدادات التوزيع: ' . $e->getMessage(), ['exception' => $e]);
+
+            return redirect()->route('billing-periods.show', $period)
+                ->with('error', 'تعذّر حفظ إعدادات التوزيع: ' . $e->getMessage());
+        }
+
+        if (! $wasCalculated) {
+            return redirect()->route('billing-periods.show', $period)
+                ->with('success', 'تم تحديث إعدادات توزيع الفاقد.');
+        }
+
+        try {
+            $this->calculator->calculate($period);
+        } catch (\Throwable $e) {
+            Log::error('فشلت إعادة الحساب بعد تعديل التوزيع: ' . $e->getMessage(), ['exception' => $e]);
+
+            return redirect()->route('billing-periods.show', $period)
+                ->with('error', 'انحفظ التوزيع، بس تعذّرت إعادة حساب الفاتورة: ' . $e->getMessage());
+        }
+
+        return redirect()->route('billing-periods.show', $period)
+            ->with('success', 'تم حفظ توزيع الفاقد وإعادة حساب الفاتورة تلقائياً.');
+    }
+
+    /**
+     * زر "احسب الفاتورة". الزر بيبعت معه حقول الفاقد الظاهرة بالصفحة، فبنحفظها أول شي
+     * عشان الحساب ياخد اللي مكتوب على الشاشة فعلاً (مش القيمة القديمة المحفوظة).
+     */
+    public function runCalculate(Request $request, BillingPeriod $period)
+    {
+        if ($request->has('distribution_mode')) {
+            $data = $this->validatedLossSettings($request);
+
+            try {
+                $period->update($data);
+            } catch (\Throwable $e) {
+                Log::error('فشل حفظ إعدادات التوزيع قبل الحساب: ' . $e->getMessage(), ['exception' => $e]);
+
+                return redirect()->route('billing-periods.show', $period)
+                    ->with('error', 'تعذّر حفظ إعدادات التوزيع: ' . $e->getMessage());
+            }
+        }
+
         return $this->safely(function () use ($period) {
             $this->calculator->calculate($period);
         }, 'تم حساب الفاتورة بنجاح.', $period, 'حساب الفاتورة #' . $period->id);
@@ -176,13 +230,73 @@ class BillingPeriodController extends Controller
     }
 
     /**
+     * زر "تم دفع الكل": يسجّل لكل مشترك دفعة بقيمة المتبقي عليه من هذه الفاتورة
+     * (إجمالي مبلغه − اللي دفعه أصلاً عنها)، فتصير الفاتورة مسدَّدة للكل بضغطة وحدة.
+     * - المشترك المسدَّد أصلاً بيتجاهله.
+     * - الرصيد السابق (من فواتير قبلها) ما بيتأثر: الزر يسدّد هذه الفاتورة بس.
+     * - كله جوا معاملة واحدة: لو أي خطوة فشلت، ما بينحفظ ولا دفعة.
+     */
+    public function payAll(BillingPeriod $period)
+    {
+        $period->load('summaries');
+
+        if ($period->summaries->isEmpty()) {
+            return redirect()->route('billing-periods.show', $period)
+                ->with('error', 'احسب الفاتورة أولاً قبل تسجيل الدفعات.');
+        }
+
+        $count = 0;
+        $total = 0.0;
+
+        try {
+            DB::transaction(function () use ($period, &$count, &$total) {
+                foreach ($period->summaries as $summary) {
+                    $alreadyPaid = (float) SubscriberPayment::where('subscriber_id', $summary->subscriber_id)
+                        ->where('billing_period_id', $period->id)
+                        ->sum('amount');
+
+                    $remaining = round((float) $summary->total_cost - $alreadyPaid, 3);
+
+                    if ($remaining > 0) {
+                        SubscriberPayment::create([
+                            'subscriber_id' => $summary->subscriber_id,
+                            'billing_period_id' => $period->id,
+                            'amount' => $remaining,
+                            'paid_at' => now()->toDateString(),
+                            'note' => 'تم دفع الكل',
+                        ]);
+                        $count++;
+                        $total += $remaining;
+                    }
+
+                    $this->calculator->recalculateSubscriberBalances($summary->subscriber_id);
+                }
+            });
+        } catch (\Throwable $e) {
+            Log::error('فشل "تم دفع الكل" للفاتورة #' . $period->id . ': ' . $e->getMessage(), ['exception' => $e]);
+
+            return redirect()->route('billing-periods.show', $period)
+                ->with('error', 'تعذّر تسجيل الدفعات: ' . $e->getMessage());
+        }
+
+        $message = $count > 0
+            ? "تم تسجيل دفعة لـ {$count} مشترك بمجموع " . number_format($total, 3) . ' — الفاتورة صارت مسدَّدة للكل.'
+            : 'كل المشتركين مسدّدين هذه الفاتورة أصلاً، ما في شي جديد لتسجيله.';
+
+        return redirect()->route('billing-periods.show', $period)->with('success', $message);
+    }
+
+    /**
      * نسخة نظيفة (قيم فقط، بدون تفاصيل فرعية) قابلة للتحويل لصورة وتوزيعها على المشتركين
      */
     public function share(BillingPeriod $period)
     {
-        $period->load('summaries.subscriber');
+        $period->load(['summaries.subscriber', 'subscriberReadings']);
 
-        return view('billing-periods.share', compact('period'));
+        // القراءة السابقة والجديدة لكل مشترك (للعرض بالصورة)
+        $readingsBySubscriber = $period->subscriberReadings->keyBy('subscriber_id');
+
+        return view('billing-periods.share', compact('period', 'readingsBySubscriber'));
     }
 
     /**

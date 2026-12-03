@@ -21,7 +21,7 @@
             direction: rtl;
         }
         .toolbar {
-            max-width: 720px;
+            max-width: 900px;
             margin: 0 auto 16px;
             display: flex;
             justify-content: flex-end;
@@ -42,7 +42,7 @@
 
         /* هاي البطاقة بالضبط اللي بتتحوّل لصورة */
         #capture {
-            max-width: 720px;
+            max-width: 900px;
             margin: 0 auto;
             background: #fff;
             border-radius: 12px;
@@ -60,7 +60,7 @@
 
         table { width: 100%; border-collapse: collapse; }
         th, td {
-            padding: 12px 16px;
+            padding: 11px 12px;
             text-align: right;
             border-bottom: 1px solid var(--border);
             font-size: 14px;
@@ -115,7 +115,9 @@
             <thead>
                 <tr>
                     <th>اسم المشترك</th>
-                    <th class="num">الاستهلاك المنزلي (شامل الفاقد)</th>
+                    <th class="num">القراءة السابقة</th>
+                    <th class="num">القراءة الجديدة</th>
+                    <th class="num">الفرق</th>
                     <th class="num">استهلاك الغاطس (شامل الفاقد)</th>
                     <th class="num">الاستهلاك الكلي</th>
                     <th class="num">المبلغ المطلوب</th>
@@ -124,11 +126,13 @@
             <tbody>
                 @foreach ($period->summaries as $summary)
                     @php
-                        $homeTotal = $summary->home_consumption_kwh + $summary->loss_share_kwh;
+                        $reading = $readingsBySubscriber->get($summary->subscriber_id);
                     @endphp
                     <tr>
                         <td>{{ $summary->subscriber->name }}</td>
-                        <td class="num">{{ number_format($homeTotal, 3) }}</td>
+                        <td class="num">{{ $reading ? number_format($reading->previous_reading, 3) : '—' }}</td>
+                        <td class="num">{{ $reading ? number_format($reading->current_reading, 3) : '—' }}</td>
+                        <td class="num">{{ number_format($summary->home_consumption_kwh, 3) }}</td>
                         <td class="num">{{ number_format($summary->ghattas_share_kwh, 3) }}</td>
                         <td class="num">{{ number_format($summary->total_consumption_kwh, 3) }}</td>
                         <td class="num">{{ number_format($summary->total_cost, 3) }}</td>
